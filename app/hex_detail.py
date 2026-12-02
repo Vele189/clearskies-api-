@@ -2,12 +2,12 @@
 
 The panel shows a number and the argument for it in the same view, so this
 assembles both in one pass: the score, the two components decomposed into
-their groups, all eighteen indicators whether or not they were observed, the
+their groups, all fifteen indicators whether or not they were observed, the
 four-term confidence breakdown, the demographics that are displayed and never
 scored, and the facilities near enough to have contributed.
 
 Three round trips on one connection. The score, the hex and the demographics
-share a grain and are joined in the database; the indicators are eighteen rows;
+share a grain and are joined in the database; the indicators are fifteen rows;
 the facilities are a geography query the database is indexed for. Everything
 else the payload needs is the run context, which is the same for every hexagon
 in a run and is cached in app/runs.py.
@@ -35,6 +35,7 @@ from app.schemas import (
     Confidence,
     Demographics,
     GroupScore,
+    HealthEstimates,
     HexDetail,
     IndicatorValue,
 )
@@ -54,8 +55,9 @@ CORE = """
     SELECT h.h3::text        AS h3,
            h.resolution,
            h.state_fips,
+           st.name           AS state_name,
            h.parish_name,
-           h.in_pilot_state,
+           h.centroid_in_state,
            ST_X(h.centroid)  AS lon,
            ST_Y(h.centroid)  AS lat,
 
@@ -86,6 +88,11 @@ CORE = """
            d.hispanic_pct,
            d.people_of_color_pct
       FROM hex h
+      -- hex.state_fips has a foreign key onto scored_state since 0031, so this
+      -- always resolves; it is a left join because a query that silently
+      -- returned no row for a real hexagon would be worse than a null name.
+      LEFT JOIN scored_state st
+             ON st.state_fips = h.state_fips
       LEFT JOIN hex_score s
              ON s.h3 = h.h3 AND s.run_id = $2
       LEFT JOIN hex_demographics d
@@ -94,12 +101,50 @@ CORE = """
 """
 
 # Reads the (run_id, h3) prefix of the primary key, so this is an index scan
-# returning at most eighteen rows.
+# returning at most fifteen rows.
 INDICATOR_VALUES = """
     SELECT indicator_id, value, percentile, observed
       FROM hex_indicator
      WHERE run_id = $1 AND h3 = $2::h3_cell
 """
+
+
+# CDC PLACES over the tracts this hex draws on, weighted by the people each
+# tract contributes to it, from the newest release held. Read through the same
+# crosswalk section 7 uses, so the panel's figure is the hex's and not one
+# tract's. Nothing in scoring reads `tract_health`; this is display only.
+HEALTH = """
+WITH weighted AS (
+    SELECT th.release_year, w.population AS people,
+           th.asthma_pct, th.copd_pct, th.chd_pct
+      FROM tract_hex_weight w
+      JOIN tract_health th ON th.tract_geoid = w.tract_geoid
+     WHERE w.h3 = $1
+       AND w.population > 0
+       AND th.release_year = (SELECT max(release_year) FROM tract_health)
+)
+SELECT release_year,
+       sum(people * asthma_pct)
+           / nullif(sum(people) FILTER (WHERE asthma_pct IS NOT NULL), 0) AS asthma_pct,
+       sum(people * copd_pct)
+           / nullif(sum(people) FILTER (WHERE copd_pct IS NOT NULL), 0) AS copd_pct,
+       sum(people * chd_pct)
+           / nullif(sum(people) FILTER (WHERE chd_pct IS NOT NULL), 0) AS chd_pct
+  FROM weighted
+ GROUP BY release_year
+"""
+
+
+def build_health(row: Any) -> HealthEstimates | None:
+    """None when no tract behind the hex has a PLACES row, rather than zeros."""
+    if row is None:
+        return None
+    return HealthEstimates(
+        release_year=int(row["release_year"]),
+        asthma_pct=_float(row["asthma_pct"]),
+        copd_pct=_float(row["copd_pct"]),
+        chd_pct=_float(row["chd_pct"]),
+    )
 
 
 def enforcement_window_start(run_day: date) -> date:
@@ -118,7 +163,7 @@ def _float(value: Any) -> float | None:
 
 
 def build_indicators(rows: list[Any]) -> list[IndicatorValue]:
-    """All eighteen, in registry order, present or not.
+    """All fifteen, in registry order, present or not.
 
     An indicator absent from this run has no row at all, and it is still
     rendered, as an indicator that was dropped rather than one that scored
@@ -259,11 +304,13 @@ async def load(conn: Any, h3_index: str, run: RunContext) -> HexDetail | None:
     facility_count = await count_contributing(conn, h3_index, actions_since=since)
 
     indicators = build_indicators(list(indicator_rows))
+    health = build_health(await conn.fetchrow(HEALTH, h3_index))
 
     return HexDetail(
         h3=core["h3"],
         resolution=core["resolution"],
         state=core["state_fips"],
+        state_name=core["state_name"],
         parish=core["parish_name"],
         centroid=(core["lon"], core["lat"]),
         score=_float(core["score"]),
@@ -272,6 +319,7 @@ async def load(conn: Any, h3_index: str, run: RunContext) -> HexDetail | None:
         indicators=indicators,
         confidence=build_confidence(core),
         demographics=build_demographics(core),
+        health=health,
         facilities=facilities,
         facility_count=facility_count,
         no_score_reason=core["no_score_reason"],

@@ -18,7 +18,7 @@ NoScoreReason = Literal[
     "low_population",
     "insufficient_pollution_data",
     "insufficient_population_data",
-    "outside_pilot_state",
+    "outside_scored_states",
 ]
 
 
@@ -92,10 +92,32 @@ class Demographics(BaseModel):
     hispanic_pct: float | None = None
 
 
+class HealthEstimates(BaseModel):
+    """CDC PLACES adult prevalence, displayed and never an input to the score.
+
+    Methodology v0.4.0 section 8.3: PLACES tract figures are model estimates
+    whose model takes race and ethnicity as a predictor, so scoring them would
+    put race into the arithmetic by another route. They are shown the way race
+    is, beside the score. Population-weighted over the tracts the hex draws on.
+    """
+
+    source: str = "CDC PLACES"
+    release_year: int
+    modeled: bool = True
+    asthma_pct: float | None = None
+    copd_pct: float | None = None
+    chd_pct: float | None = None
+
+
 class HexDetail(BaseModel):
     h3: str
     resolution: int
-    state: str
+    state: str = Field(description="FIPS code of the state this cell is ranked in")
+    # The name of that state, read from `scored_state` rather than from a table
+    # of FIPS codes kept in the client. A percentile on this cell is a
+    # percentile within this state and nowhere else, so whatever renders the
+    # number needs the name beside it.
+    state_name: str | None = None
     parish: str | None
     centroid: tuple[float, float] = Field(description="lon, lat")
 
@@ -105,6 +127,10 @@ class HexDetail(BaseModel):
     indicators: list[IndicatorValue]
     confidence: Confidence
     demographics: Demographics
+    health: HealthEstimates | None = Field(
+        default=None,
+        description="Modeled adult prevalence from CDC PLACES. Displayed, never scored.",
+    )
     facilities: list[Facility]
     facility_count: int = Field(
         default=0,
@@ -126,10 +152,26 @@ class ExtensionStatus(BaseModel):
     version: str
 
 
+class ScoredState(BaseModel):
+    """A state whose hexes are percentile-ranked against each other.
+
+    Section 9 ranks within a state and section 15 is emphatic that the result
+    does not travel between them, so a client showing a percentile has to be
+    able to say whose it is. This is the list; `HexDetail.state_name` is the
+    one for a given cell.
+    """
+
+    usps: str
+    name: str
+
+
 class Health(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
-    pilot_state: str
+    # Read from `scored_state`, not from configuration: coverage is a property
+    # of the data. An empty list means the database could not be reached, which
+    # `status` and `database` already say.
+    scored_states: list[ScoredState] = Field(default_factory=list)
     database: Literal["connected", "unavailable"]
     extensions: list[ExtensionStatus]
     scored_hexes: int | None = None

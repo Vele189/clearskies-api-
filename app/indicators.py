@@ -1,4 +1,4 @@
-"""The eighteen indicators defined in docs/methodology.md section 8.
+"""The seventeen indicators defined in docs/methodology.md section 8.
 
 This registry is the single place the indicator set is declared. The API, the
 scoring engine, and the frontend all read names, units, and group membership
@@ -48,7 +48,7 @@ COMPONENT_GROUPS: dict[Component, tuple[Group, ...]] = {
 GROUP_MINIMUM_PRESENT: dict[Group, int] = {
     Group.EXPOSURES: 2,
     Group.ENVIRONMENTAL_EFFECTS: 2,
-    Group.SENSITIVE_POPULATIONS: 3,
+    Group.SENSITIVE_POPULATIONS: 2,
     Group.SOCIOECONOMIC_FACTORS: 4,
 }
 
@@ -134,6 +134,14 @@ INDICATORS: tuple[Indicator, ...] = (
         "Distance-decayed count of RCRA large-quantity generators and TSD facilities.",
     ),
     Indicator(
+        "F5",
+        "Contaminated land proximity",
+        Group.ENVIRONMENTAL_EFFECTS,
+        "weighted count",
+        "EPA SEMS",
+        "Distance-decayed count of Superfund sites on the Final NPL or proposed for it.",
+    ),
+    Indicator(
         "S1",
         "Young children",
         Group.SENSITIVE_POPULATIONS,
@@ -151,28 +159,11 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     Indicator(
         "S3",
-        "Asthma",
+        "Disability",
         Group.SENSITIVE_POPULATIONS,
-        "percent of adults",
-        "CDC PLACES",
-        "Modeled prevalence of current asthma among adults. A model estimate, not a count.",
-    ),
-    Indicator(
-        "S4",
-        "COPD",
-        Group.SENSITIVE_POPULATIONS,
-        "percent of adults",
-        "CDC PLACES",
-        "Modeled prevalence of chronic obstructive pulmonary disease among adults. "
-        "A model estimate, not a count.",
-    ),
-    Indicator(
-        "S5",
-        "Coronary heart disease",
-        Group.SENSITIVE_POPULATIONS,
-        "percent of adults",
-        "CDC PLACES",
-        "Modeled prevalence of coronary heart disease among adults. A model estimate, not a count.",
+        "percent",
+        "US Census ACS",
+        "Share of the civilian non-institutionalized population with a disability.",
     ),
     Indicator(
         "P1",
@@ -212,7 +203,7 @@ INDICATORS: tuple[Indicator, ...] = (
         Group.SOCIOECONOMIC_FACTORS,
         "percent",
         "US Census ACS",
-        "Share of low-income households paying 30 percent or more of income on housing.",
+        "Share of low-income households paying over 50 percent of income on housing.",
     ),
 )
 
@@ -227,20 +218,19 @@ BY_ID: dict[str, Indicator] = {i.id: i for i in INDICATORS}
 # are only aligned as long as every Indicator.source appears here, which
 # tests/test_indicators.py asserts.
 #
-# Three of these back no indicator: census_tract, census_block and rsei.
-# Geography and toxicity weights are inputs to indicators rather than
-# indicators themselves, and a reader asking which tract boundaries produced a
-# hex is asking a fair question.
+# The last three back no indicator. Geography and toxicity weights are inputs
+# to indicators rather than indicators themselves, and a reader asking which
+# tract boundaries produced a hex is asking a fair question.
 SOURCE_NAMES: dict[str, str] = {
     "echo": "EPA ECHO",
     "tri": "EPA TRI",
     "airtoxscreen": "EPA AirToxScreen",
     "openaq": "OpenAQ",
     "acs": "US Census ACS",
+    "sems": "EPA SEMS",
     "census_tract": "US Census TIGER tracts",
     "census_block": "US Census 2020 PL 94-171 blocks",
     "rsei": "EPA RSEI",
-    "places": "CDC PLACES",
 }
 
 # The column on hex_score holding each group's mean percentile. The score is
